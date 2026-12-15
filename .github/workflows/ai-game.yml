@@ -1,0 +1,80 @@
+name: AI Game Builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: 'Какую игру сделать или какую фичу добавить?'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  build-game:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install google-genai PyGithub
+
+      - name: Run AI Game Generator
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_NAME: ${{ github.repository }}
+          TASK: ${{ inputs.task }}
+        run: |
+          python -c '
+          import os, time
+          from google import genai
+          from github import Github, GithubException
+
+          ai = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+          gh = Github(os.environ["GITHUB_TOKEN"])
+          repo = gh.get_repo(os.environ["REPO_NAME"])
+          task = os.environ["TASK"]
+          base = "main"
+          path = "index.html"
+
+          try:
+              current = repo.get_contents(path, ref=base).decoded_content.decode("utf-8")
+          except GithubException:
+              current = ""
+
+          prompt = (
+              "Создай полноценную браузерную игру в одном HTML-файле (HTML+CSS+JS) с управлением, счётом и рестартом. "
+              "Верни ТОЛЬКО чистый HTML-код без ```html и пояснений.\n\n"
+              f"Задача: {task}\n"
+              + (f"\nТекущий код:\n{current}" if current else "")
+          )
+
+          res = ai.models.generate_content(model="gemini-2.5-pro", contents=prompt)
+          code = res.text.strip()
+          if code.startswith("```html"): code = code[7:]
+          if code.startswith("```"): code = code[3:]
+          if code.endswith("```"): code = code[:-3]
+          code = code.strip()
+
+          branch = f"ai-game-{int(time.time())}"
+          sha = repo.get_git_ref(f"heads/{base}").object.sha
+          repo.create_git_ref(ref=f"refs/heads/{branch}", sha=sha)
+
+          try:
+              f = repo.get_contents(path, ref=branch)
+              repo.update_file(path, f"AI: {task[:60]}", code, f.sha, branch=branch)
+          except GithubException:
+              repo.create_file(path, f"AI: {task[:60]}", code, branch=branch)
+
+          pr = repo.create_pull(title=f"[AI] {task[:70]}", body=f"Задача: {task}", head=branch, base=base)
+          print("PR created:", pr.html_url)
+          '
