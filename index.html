@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Retro City GTA</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body, html { width: 100%; height: 100%; overflow: hidden; background: #111; font-family: 'Impact', 'Arial Black', sans-serif; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  
+  #ui {
+    position: absolute;
+    top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none;
+  }
+  
+  #hud-top-right {
+    position: absolute;
+    top: 20px; right: 25px;
+    text-align: right;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  
+  #money {
+    color: #3cb834;
+    font-size: 42px;
+    letter-spacing: 2px;
+    text-shadow: 3px 3px 0 #000, -1px -1px 0 #000;
+  }
+  
+  #wanted-stars {
+    font-size: 32px;
+    letter-spacing: 4px;
+    color: #444;
+    text-shadow: 2px 2px 0 #000;
+  }
+  .star-active { color: #f9d71c !important; text-shadow: 0 0 10px #f9d71c, 2px 2px 0 #000 !important; }
+
+  #bars-container {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 180px;
+  }
+  .bar-bg {
+    width: 100%; height: 16px; background: rgba(0,0,0,0.7);
+    border: 2px solid #000; border-radius: 3px; overflow: hidden;
+  }
+  #health-bar { width: 100%; height: 100%; background: #e62222; transition: width 0.1s; }
+  #armor-bar { width: 100%; height: 100%; background: #1ca3f9; transition: width 0.1s; }
+
+  #weapon-box {
+    position: absolute;
+    bottom: 25px; right: 25px;
+    background: rgba(0,0,0,0.65);
+    border: 3px solid #fff;
+    border-radius: 8px;
+    padding: 10px 18px;
+    color: #fff;
+    font-size: 20px;
+    letter-spacing: 1px;
+    text-shadow: 2px 2px 0 #000;
+    text-align: center;
+  }
+  #ammo { font-size: 16px; color: #f9d71c; }
+
+  #instructions {
+    position: absolute;
+    bottom: 25px; left: 160px;
+    color: rgba(255,255,255,0.75);
+    font-size: 14px;
+    font-family: Arial, sans-serif;
+    line-height: 1.4;
+    background: rgba(0,0,0,0.5);
+    padding: 8px 14px;
+    border-radius: 6px;
+    text-shadow: 1px 1px 2px #000;
+  }
+
+  #wasted-screen {
+    position: absolute;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(180, 0, 0, 0.45);
+    display: none;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    pointer-events: auto;
+    backdrop-filter: blur(4px);
+  }
+  #wasted-title {
+    font-size: 96px;
+    color: #b51a1a;
+    letter-spacing: 8px;
+    text-shadow: 5px 5px 0 #000, -2px -2px 0 #000;
+    margin-bottom: 20px;
+    animation: wastedAnim 0.5s ease-out;
+  }
+  @keyframes wastedAnim {
+    0% { transform: scale(1.8); opacity: 0; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+  #btn-restart {
+    padding: 14px 36px;
+    font-size: 24px;
+    font-family: 'Impact', sans-serif;
+    color: #fff;
+    background: #111;
+    border: 3px solid #fff;
+    border-radius: 6px;
+    cursor: pointer;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.6);
+    transition: 0.2s;
+  }
+  #btn-restart:hover {
+    background: #fff;
+    color: #111;
+    transform: scale(1.05);
+  }
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="ui">
+  <div id="hud-top-right">
+    <div id="money">$00000500</div>
+    <div id="wanted-stars">
+      <span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span>
+    </div>
+    <div id="bars-container">
+      <div class="bar-bg"><div id="health-bar"></div></div>
+      <div class="bar-bg"><div id="armor-bar"></div></div>
+    </div>
+  </div>
+
+  <div id="weapon-box">
+    <div id="weapon-name">PISTOL</div>
+    <div id="ammo">∞</div>
+  </div>
+
+  <div id="instructions">
+    <b>УПРАВЛЕНИЕ:</b><br>
+    <b>W, A, S, D</b> — Ходьба / Вождение<br>
+    <b>Мышь</b> — Прицел | <b>ЛКМ</b> — Огонь<br>
+    <b>F / ENTER</b> — Сесть / Выйти из авто<br>
+    <b>ПРОБЕЛ</b> — Ручник (в машине)
+  </div>
+
+  <div id="wasted-screen">
+    <div id="wasted-title">WASTED</div>
+    <button id="btn-restart" onclick="restartGame()">ПОПРОБОВАТЬ СНОВА</button>
+  </div>
+</div>
+
+<script>
+// --- AUDIO SYNTHESIZER (No external assets required) ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  const t = audioCtx.currentTime;
+
+  if (type === 'shoot') {
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(450, t);
+    osc.frequency.exponentialRampToValueAtTime(40, t + 0.12);
+    gain.gain.setValueAtTime(0.35, t);
+    gain.gain.exponentialRampToValueAtTime(0.01, t + 0.12);
+    osc.start(t);
+    osc.stop(t + 0.12);
+  } else if (type === 'hit') {
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(120, t);
+    osc.frequency.exponentialRampToValueAtTime(30, t + 0.08);
+    gain.gain.setValueAtTime(0.4, t);
+    gain.gain.exponentialRampToValueAtTime(0.01, t + 0.08);
+    osc.start(t);
+    osc.stop(t + 0.08);
+  } else if (type === 'explosion') {
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(100, t);
+    osc.frequency.exponentialRampToValueAtTime(20, t + 0.5);
+    gain.gain.setValueAtTime(0.6, t);
+    gain.gain.exponentialRampToValueAtTime(0.01, t + 0.5);
+    osc.start(t);
+    osc.stop(t + 0.5);
+  } else if (type === 'car_door') {
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(160, t);
+    osc.frequency.exponentialRampToValueAtTime(70, t + 0.15);
+    gain.gain.setValueAtTime(0.3, t);
+    gain.gain.exponentialRampToValueAtTime(0.01, t + 0.15);
+    osc.start(t);
+    osc.stop(t + 0.15);
+  } else if (type === 'siren') {
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(600, t);
+    osc.frequency.linearRampToValueAtTime(900, t + 0.2);
+    osc.frequency.linearRampToValueAtTime(600, t + 0.4);
+    gain.gain.setValueAtTime(0.12, t);
+    gain.gain.exponentialRampToValueAtTime(0.01, t + 0.4);
+    osc.start(t);
+    osc.stop(t + 0.4);
+  }
+}
+
+// --- SETUP & CONSTANTS ---
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+let W, H;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Map & Grid Settings
+const WORLD_SIZE = 3600;
+const BLOCK_SIZE = 450;
+const ROAD_WIDTH = 150;
+const SIDEWALK = 25;
+
+// Keys & Mouse
+const keys = {};
+const mouse = { x: 0, y: 0, worldX: 0, worldY: 0, down: false };
+
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'KeyF' || e.code === 'Enter') tryToggleVehicle();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+window.addEventListener('mousemove', e => {
+  mouse.x = e.clientX;
+  mouse.y = e.clientY;
+});
+window.addEventListener('mousedown', e => {
+  if (e.button === 0) {
+    mouse.down = true;
+    tryShoot();
+  }
+});
+window.addEventListener('mouseup', e => { if (e.button === 0) mouse.down = false; });
+
+// --- GAME STATE ---
+let money = 500;
+let wantedScore = 0;
+let wantedLevel = 0;
+let isGameOver = false;
+
+let camera = { x: 0, y: 0 };
+let buildings = [];
+let particles = [];
+let decals = [];
+let bullets = [];
+let pedestrians = [];
+let vehicles = [];
+
+// Generate City Layout (Solid Buildings Grid)
+function generateWorld() {
+  buildings = [];
+  for (let x = 100; x < WORLD_SIZE - 200; x += BLOCK_SIZE + ROAD_WIDTH) {
+    for (let y = 100; y < WORLD_SIZE - 200; y += BLOCK_SIZE + ROAD_WIDTH) {
+      // Subdivide blocks into houses/shops
+      let subW = (BLOCK_SIZE - 20) / 2;
+      let subH = (BLOCK_SIZE - 20) / 2;
+      buildings.push({ x: x, y: y, w: subW, h: subH, color: '#30343f', roof: '#3e4452' });
+      buildings.push({ x: x + subW + 20, y: y, w: subW, h: subH, color: '#443830', roof: '#55473c' });
+      buildings.push({ x: x, y: y + subH + 20, w: subW, h: subH, color: '#2b3a32', roof: '#37493f' });
+      buildings.push({ x: x + subW + 20, y: y + subH + 20, w: subW, h: subH, color: '#3b2f3a', roof: '#4d3d4b' });
+    }
+  }
+}
+
+// --- PLAYER OBJECT ---
+const player = {
+  x: 700,
+  y: 700,
+  vx: 0,
+  vy: 0,
+  angle: 0,
+  speed: 4,
+  radius: 14,
+  health: 100,
+  armor: 100,
+  inCar: null,
+  shootCooldown: 0
+};
+
+// --- VEHICLE CLASS ---
+const CAR_COLORS = ['#d12323', '#226bd1', '#28a745', '#e67e22', '#8e44ad', '#ecf0f1', '#f39c12'];
+
+class Vehicle {
+  constructor(x, y, angle = 0, isPolice = false) {
+    this.x = x;
+    this.y = y;
+    this.angle = angle;
+    this.speed = 0;
+    this.maxSpeed = isPolice ? 10.5 : 8.5;
+    this.accel = isPolice ? 0.28 : 0.2;
+    this.width = 38;
+    this.height = 76;
+    this.color = isPolice ? '#111' : CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
+    this.isPolice = isPolice;
+    this.health = 250;
+    this.destroyed = false;
+    this.steer = 0;
+    this.driver = null;
+    this.sirenTimer = 0;
+  }
+
+  update() {
+    if (this.destroyed) return;
+
+    if (this.driver === player) {
+      // Player Driving Controls
+      if (keys['KeyW'] || keys['ArrowUp']) this.speed = Math.min(this.speed + this.accel, this.maxSpeed);
+      else if (keys['KeyS'] || keys['ArrowDown']) this.speed = Math.max(this.speed - this.accel * 0.8, -3.5);
+      else this.speed *= 0.94; // Friction
+
+      if (keys['Space']) this.speed *= 0.86; // Handbrake
+
+      if (keys['KeyA'] || keys['ArrowLeft']) this.angle -= 0.045 * (this.speed / this.maxSpeed);
+      if (keys['KeyD'] || keys['ArrowRight']) this.angle += 0.045 * (this.speed / this.maxSpeed);
+    } else if (this.isPolice) {
+      // AI Police Pursuit
+      const dx = player.x - this.x;
+      const dy = player.y - this.y;
+      const targetAngle = Math.atan2(dy, dx) + Math.PI / 2;
+      let diff = targetAngle - this.angle;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      this.angle += Math.sign(diff) * Math.min(Math.abs(diff), 0.04);
+      
+      const dist = Math.hypot(dx, dy);
+      if (dist > 70) {
+        this.speed = Math.min(this.speed + this.accel * 0.9, this.maxSpeed);
+      } else {
+        this.speed *= 0.9;
+        // Cop attacks player if close
+        if (Math.random() < 0.05) damagePlayer(8);
+      }
+
+      this.sirenTimer++;
+      if (this.sirenTimer % 45 === 0 && dist < 1200) {
+        playSound('siren');
+      }
+    } else {
+      // Civilian Traffic Cruise
+      this.speed = Math.min(this.speed + 0.1, 3.2);
+      // Raycast or simple forward check
+      if (Math.random() < 0.01) this.angle += (Math.random() - 0.5) * 0.5;
+    }
+
+    // Move
+    const moveX = Math.sin(this.angle) * this.speed;
+    const moveY = -Math.cos(this.angle) * this.speed;
+    this.x += moveX;
+    this.y += moveY;
+
+    // Building Collision
+    for (let b of buildings) {
+      if (this.x > b.x - this.width/2 && this.x < b.x + b.w + this.width/2 &&
+          this.y > b.y - this.height/2 && this.y < b.y + b.h + this.height/2) {
+        this.x -= moveX * 1.2;
+        this.y -= moveY * 1.2;
+        if (Math.abs(this.speed) > 3) {
+          createExplosion(this.x, this.y, 4, false);
+          this.health -= Math.abs(this.speed) * 4;
+          playSound('hit');
+        }
+        this.speed = -this.speed * 0.4;
+      }
+    }
+
+    // Hit pedestrians
+    for (let p of pedestrians) {
+      if (p.dead) continue;
+      if (Math.hypot(this.x - p.x, this.y - p.y) < this.width) {
+        if (Math.abs(this.speed) > 2) {
+          killPedestrian(p, true);
+          this.speed *= 0.85;
+        }
+      }
+    }
+
+    // Vehicle Health Check
+    if (this.health <= 0 && !this.destroyed) {
+      this.explode();
+    }
+  }
+
+  explode() {
+    this.destroyed = true;
+    createExplosion(this.x, this.y, 25, true);
+    playSound('explosion');
+    if (this.driver === player) {
+      damagePlayer(150);
+      tryToggleVehicle(true);
+    }
+  }
+
+  draw() {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
+
+    if (this.destroyed) {
+      ctx.fillStyle = '#222';
+      ctx.fillRect(-this.width/2, -this.height/2, this.width, this.height);
+      ctx.restore();
+      return;
+    }
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(-this.width/2 + 6, -this.height/2 + 6, this.width, this.height);
+
+    // Car Body
+    ctx.fillStyle = this.color;
+    ctx.beginPath();
+    ctx.roundRect(-this.width/2, -this.height/2, this.width, this.height, 6);
+    ctx.fill();
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Windshield & Windows
+    ctx.fillStyle = '#4dc9e6';
+    ctx.fillRect(-this.width/2 + 4, -this.height/2 + 18, this.width - 8, 12); // Front
+    ctx.fillRect(-this.width/2 + 4, this.height/2 - 24, this.width - 8, 8);  // Rear
+    ctx.fillRect(-this.width/2 + 2, -this.height/2 + 30, 4, 18); // Sides
+    ctx.fillRect(this.width/2 - 6, -this.height/2 + 30, 4, 18);
+
+    // Roof
+    ctx.fillStyle = this.color;
+    ctx.fillRect(-this.width/2 + 4, -this.height/2 + 28, this.width - 8, 24);
+
+    // Police Lights
+    if (this.isPolice) {
+      const isRed = Math.floor(Date.now() / 120) % 2 === 0;
+      ctx.fillStyle = isRed ? '#f00' : '#05f';
+      ctx.fillRect(-12, -2, 10, 8);
+      ctx.fillStyle = isRed ? '#05f' : '#f00';
+      ctx.fillRect(2, -2, 10, 8);
+    }
+
+    // Headlights
+    ctx.fillStyle = '#ffffa0';
+    ctx.fillRect(-this.width/2 + 3, -this.height/2 - 2, 8, 4);
+    ctx.fillRect(this.width/2 - 11, -this.height/2 - 2, 8, 4);
+
+    // Taillights
+    ctx.fillStyle = '#d31010';
+    ctx.fillRect(-this.width/2 + 3, this.height/2 - 2, 8, 4);
+    ctx.fillRect(this.width/2 - 11, this.height/2 - 2, 8, 4);
+
+    ctx.restore();
+  }
+}
+
+// --- PEDESTRIAN CLASS ---
+class Pedestrian {
+  constructor(x, y, isCop = false) {
+    this.x = x;
+    this.y = y;
+    this.angle = Math.random() * Math.PI * 2;
+    this.speed = isCop ? 2.8 : 1.2;
+    this.isCop = isCop;
+    this.dead = false;
+    this.health = isCop ? 45 : 25;
+    this.skin = ['#f1c27d', '#e0ac69', '#8d5524', '#ffdbac'][Math.floor(Math.random()*4)];
+    this.shirt = isCop ? '#1e3799' : CAR_COLORS[Math.floor(Math.random()*CAR_COLORS.length)];
+    this.actionTimer = 0;
+  }
+
+  update() {
+    if (this.dead) return;
+
+    if (this.isCop) {
+      // Chase player
+      const dx = player.x - this.x;
+      const dy = player.y - this.y;
+      this.angle = Math.atan2(dy, dx);
+      const dist = Math.hypot(dx, dy);
+
+      if (dist > 150) {
+        this.x += Math.cos(this.angle) * this.speed;
+        this.y += Math.sin(this.angle) * this.speed;
+      } else {
+        // Shoot at player
+        this.actionTimer++;
+        if (this.actionTimer % 65 === 0) {
+          spawnBullet(this.x, this.y, this.angle, false);
+          playSound('shoot');
+        }
+      }
+    } else {
+      // Wander peacefully
+      this.actionTimer++;
+      if (this.actionTimer > 120) {
+        this.angle += (Math.random() - 0.5) * 1.5;
+        this.actionTimer = 0;
+      }
+      this.x += Math.cos(this.angle) * this.speed;
+      this.y += Math.sin(this.angle) * this.speed;
+    }
+
+    // World boundary
+    this.x = Math.max(30, Math.min(WORLD_SIZE - 30, this.x));
+    this.y = Math.max(30, Math.min(WORLD_SIZE - 30, this.y));
+  }
+
+  draw() {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle + Math.PI / 2);
+
+    if (this.dead) {
+      // Dead ped flat on ground
+      ctx.fillStyle = this.shirt;
+      ctx.fillRect(-8, -12, 16, 24);
+      ctx.fillStyle = this.skin;
+      ctx.beginPath();
+      ctx.arc(0, -10, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(2, 4, 10, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hands
+    ctx.fillStyle = this.skin;
+    ctx.fillRect(-12, -4, 5, 8);
+    ctx.fillRect(7, -4, 5, 8);
+
+    // Body
+    ctx.fillStyle = this.shirt;
+    ctx.fillRect(-10, -7, 20, 14);
+
+    // Head
+    ctx.fillStyle = this.skin;
+    ctx.beginPath();
+    ctx.arc(0, 0, 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cop Hat
+    if (this.isCop) {
+      ctx.fillStyle = '#0c2461';
+      ctx.fillRect(-7, -4, 14, 5);
+    }
+
+    ctx.restore();
+  }
+}
+
+// --- BULLETS & WEAPONS ---
+function spawnBullet(x, y, angle, fromPlayer = true) {
+  bullets.push({
+    x: x + Math.cos(angle) * 20,
+    y: y + Math.sin(angle) * 20,
+    vx: Math.cos(angle) * 18,
+    vy: Math.sin(angle) * 18,
+    fromPlayer: fromPlayer,
+    life: 55
+  });
+}
+
+function tryShoot() {
+  if (isGameOver) return;
+  if (player.shootCooldown > 0) return;
+
+  const originX = player.inCar ? player.inCar.x : player.x;
+  const originY = player.inCar ? player.inCar.y : player.y;
+
+  spawnBullet(originX, originY, player.angle, true);
+  playSound('shoot');
+  player.shootCooldown = 12; // Pistol fire rate
+
+  // Shooting causes crime if cops see or hear
+  if (wantedLevel === 0 && Math.random() < 0.3) {
+    addCrime(2);
+  }
+}
+
+// --- EXPLOSIONS, DECALS & PARTICLES ---
+function createExplosion(x, y, count = 20, isBig = false) {
+  for (let i = 0; i < count; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = Math.random() * 7 + 2;
+    particles.push({
+      x: x, y: y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      radius: Math.random() * (isBig ? 14 : 6) + 4,
+      color: ['#ff4400', '#ffbb00', '#555', '#222'][Math.floor(Math.random() * 4)],
+      alpha: 1,
+      decay: Math.random() * 0.03 + 0.02
+    });
+  }
+  if (isBig) {
+    decals.push({ x: x, y: y, size: 45, color: '#1a1a1a' });
+  }
+}
+
+function addBlood(x, y) {
+  decals.push({
+    x: x + (Math.random()-0.5)*10,
+    y: y + (Math.random()-0.5)*10,
+    size: Math.random() * 16 + 10,
+    color: '#8a0707'
+  });
+}
+
+// --- CRIME & WANTED SYSTEM ---
+function addCrime(pts) {
+  wantedScore += pts;
+  let oldLevel = wantedLevel;
+  if (wantedScore > 80) wantedLevel = 5;
+  else if (wantedScore > 50) wantedLevel = 4;
+  else if (wantedScore > 28) wantedLevel = 3;
+  else if (wantedScore > 12) wantedLevel = 2;
+  else if (wantedScore > 3) wantedLevel = 1;
+  else wantedLevel = 0;
+
+  if (wantedLevel > oldLevel) {
+    spawnPoliceReinforcements();
+  }
+  updateWantedUI();
+}
+
+function updateWantedUI() {
+  const stars = document.querySelectorAll('.star');
+  stars.forEach((s, idx) => {
+    if (idx < wantedLevel) s.classList.add('star-active');
+    else s.classList.remove('star-active');
+  });
+}
+
+function spawnPoliceReinforcements() {
+  // Spawn squad car or cop ped near player offscreen
+  const spawnAngle = Math.random() * Math.PI * 2;
+  const dist = 750;
+  const sx = player.x + Math.cos(spawnAngle) * dist;
+  const sy = player.y + Math.sin(spawnAngle) * dist;
+
+  if (Math.random() < 0.65 || wantedLevel >= 2) {
+    vehicles.push(new Vehicle(sx, sy, spawnAngle, true));
+  } else {
+    pedestrians.push(new Pedestrian(sx, sy, true));
+  }
+}
+
+// --- CAR JACKING / TOGGLE ---
+function tryToggleVehicle(forceExit = false) {
+  if (player.inCar || forceExit) {
+    // Exit Car
+    if (player.inCar) {
+      player.x = player.inCar.x + Math.cos(player.inCar.angle + Math.PI/2) * 35;
+      player.y = player.inCar.y + Math.sin(player.inCar.angle + Math.PI/2) * 35;
+      player.inCar.driver = null;
+      player.inCar = null;
+      playSound('car_door');
+    }
+  } else {
+    // Enter Nearest Car
+    let nearest = null;
+    let minDist = 65;
+    for (let v of vehicles) {
+      if (v.destroyed) continue;
+      const d = Math.hypot(player.x - v.x, player.y - v.y);
+      if (d < minDist) {
+        minDist = d;
+        nearest = v;
+      }
+    }
+    if (nearest) {
+      player.inCar = nearest;
+      nearest.driver = player;
+      playSound('car_door');
+      if (nearest.isPolice) addCrime(6);
+      else addCrime(2);
+      addMoney(50);
+    }
+  }
+}
+
+function killPedestrian(ped, isRoadkill = false) {
+  ped.dead = true;
+  addBlood(ped.x, ped.y);
+  playSound('hit');
+  addMoney(isRoadkill ? 100 : 75);
+  addCrime(ped.isCop ? 8 : 4);
+}
+
+function damagePlayer(amount) {
+  if (isGameOver) return;
+  playSound('hit');
+  if (player.armor > 0) {
+    player.armor -= amount;
+    if (player.armor < 0) {
+      player.health += player.armor;
+      player.armor = 0;
+    }
+  } else {
+    player.health -= amount;
+  }
+  updateHUD();
+
+  if (player.health <= 0) {
+    player.health = 0;
+    triggerWasted();
+  }
+}
+
+function addMoney(amt) {
+  money += amt;
+  updateHUD();
+}
+
+function updateHUD() {
+  document.getElementById('money').innerText = '$' + String(money).padStart(8, '0');
+  document.getElementById('health-bar').style.width = Math.max(0, player.health) + '%';
+  document.getElementById('armor-bar').style.width = Math.max(0, player.armor) + '%';
+}
+
+function triggerWasted() {
+  isGameOver = true;
+  if (player.inCar) tryToggleVehicle(true);
+  document.getElementById('wasted-screen').style.display = 'flex';
+  playSound('explosion');
+}
+
+function restartGame() {
+  isGameOver = false;
+  player.health = 100;
+  player.armor = 100;
+  player.inCar = null;
+  player.x = 750;
+  player.y = 750;
+  wantedScore = 0;
+  wantedLevel = 0;
+  money = Math.max(100, money - 250); // Hospital fee
+
+  document.getElementById('wasted-screen').style.display = 'none';
+  updateWantedUI();
+  updateHUD();
+  initWorldEntities();
+}
+
+// Populate Map
+function initWorldEntities() {
+  generateWorld();
+  pedestrians = [];
+  vehicles = [];
+  decals = [];
+  particles = [];
+  bullets = [];
+
+  // Civilian Pedestrians
+  for (let i = 0; i < 45; i++) {
+    pedestrians.push(new Pedestrian(
+      Math.random() * (WORLD_SIZE - 400) + 200,
+      Math.random() * (WORLD_SIZE - 400) + 200
+    ));
+  }
+
+  // Civilian Cars
+  for (let i = 0; i < 18; i++) {
+    vehicles.push(new Vehicle(
+      Math.random() * (WORLD_SIZE - 500) + 250,
+      Math.random() * (WORLD_SIZE - 500) + 250,
+      (Math.PI / 2) * Math.floor(Math.random() * 4)
+    ));
+  }
+}
+
+// --- MAIN LOOP ---
+function update() {
+  if (player.shootCooldown > 0) player.shootCooldown--;
+
+  // Controls when on foot
+  if (!player.inCar && !isGameOver) {
+    let mx = 0, my = 0;
+    if (keys['KeyW'] || keys['ArrowUp']) my -= 1;
+    if (keys['KeyS'] || keys['ArrowDown']) my += 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+
+    if (mx !== 0 || my !== 0) {
+      const len = Math.hypot(mx, my);
+      player.x += (mx / len) * player.speed;
+      player.y += (my / len) * player.speed;
+    }
+
+    // Aim towards mouse
+    mouse.worldX = mouse.x + camera.x;
+    mouse.worldY = mouse.y + camera.y;
+    player.angle = Math.atan2(mouse.worldY - player.y, mouse.worldX - player.x);
+
+    // Building Collision
+    for (let b of buildings) {
+      if (player.x > b.x - player.radius && player.x < b.x + b.w + player.radius &&
+          player.y > b.y - player.radius && player.y < b.y + b.h + player.radius) {
+        // Simple pushback
+        const cx = b.x + b.w / 2;
+        const cy = b.y + b.h / 2;
+        const dx = player.x - cx;
+        const dy = player.y - cy;
+        if (Math.abs(dx / b.w) > Math.abs(dy / b.h)) {
+          player.x = dx > 0 ? b.x + b.w + player.radius : b.x - player.radius;
+        } else {
+          player.y = dy > 0 ? b.y + b.h + player.radius : b.y - player.radius;
+        }
+      }
+    }
+  } else if (player.inCar) {
+    player.x = player.inCar.x;
+    player.y = player.inCar.y;
+    player.angle = player.inCar.angle - Math.PI / 2;
+  }
+
+  // Camera Follow
+  const targetCamX = player.x - W / 2;
+  const targetCamY = player.y - H / 2;
+  camera.x += (targetCamX - camera.x) * 0.1;
+  camera.y += (targetCamY - camera.y) * 0.1;
+
+  // Update Vehicles
+  for (let v of vehicles) v.update();
+
+  // Update Pedestrians
+  for (let p of pedestrians) p.update();
+
+  // Update Bullets
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    b.x += b.vx;
+    b.y += b.vy;
+    b.life--;
+
+    // Wall collision
+    let hitWall = false;
+    for (let bg of buildings) {
+      if (b.x > bg.x && b.x < bg.x + bg.w && b.y > bg.y && b.y < bg.y + bg.h) {
+        hitWall = true;
+        break;
+      }
+    }
+
+    // Hit pedestrian
+    if (b.fromPlayer) {
+      for (let p of pedestrians) {
+        if (!p.dead && Math.hypot(b.x - p.x, b.y - p.y) < 18) {
+          p.health -= 35;
+          if (p.health <= 0) killPedestrian(p);
+          else addBlood(p.x, p.y);
+          hitWall = true;
+          break;
+        }
+      }
+      // Hit vehicle
+      for (let v of vehicles) {
+        if (!v.destroyed && Math.hypot(b.x - v.x, b.y - v.y) < v.width) {
+          v.health -= 25;
+          createExplosion(b.x, b.y, 4, false);
+          hitWall = true;
+          break;
+        }
+      }
+    } else {
+      // Enemy hit player
+      if (Math.hypot(b.x - player.x, b.y - player.y) < 20) {
+        damagePlayer(12);
+        hitWall = true;
+      }
+    }
+
+    if (hitWall || b.life <= 0) bullets.splice(i, 1);
+  }
+
+  // Update Particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const pt = particles[i];
+    pt.x += pt.vx;
+    pt.y += pt.vy;
+    pt.alpha -= pt.decay;
+    if (pt.alpha <= 0) particles.splice(i, 1);
+  }
+
+  // Dynamic Spawner: keep streets active
+  if (pedestrians.length < 50 && Math.random() < 0.04) {
+    const angle = Math.random() * Math.PI * 2;
+    pedestrians.push(new Pedestrian(player.x + Math.cos(angle)*800, player.y + Math.sin(angle)*800));
+  }
+  if (vehicles.length < 22 && Math.random() < 0.02) {
+    const angle = Math.random() * Math.PI * 2;
+    vehicles.push(new Vehicle(player.x + Math.cos(angle)*900, player.y + Math.sin(angle)*900, angle));
+  }
+
+  // Wanted heat decrease slowly if hiding
+  if (wantedScore > 0 && Math.random() < 0.003) {
+    wantedScore--;
+    updateWantedUI();
+  }
+}
+
+// --- RENDER ---
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.save();
+  ctx.translate(-camera.x, -camera.y);
+
+  // 1. Draw Ground (Asphalt & Grass)
+  ctx.fillStyle = '#27ae60'; // Grass background
+  ctx.fillRect(0, 0, WORLD_SIZE, WORLD_SIZE);
+
+  // Roads Grid
+  ctx.fillStyle = '#2c3e50';
+  for (let x = 100 - ROAD_WIDTH/2; x < WORLD_SIZE; x += BLOCK_SIZE + ROAD_WIDTH) {
+    ctx.fillRect(x, 0, ROAD_WIDTH, WORLD_SIZE);
+  }
+  for (let y = 100 - ROAD_WIDTH/2; y < WORLD_SIZE; y += BLOCK_SIZE + ROAD_WIDTH) {
+    ctx.fillRect(0, y, WORLD_SIZE, ROAD_WIDTH);
+  }
+
+  // Sidewalk borders & Lane markings
+  ctx.strokeStyle = '#f1c40f';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([20, 20]);
+  for (let x = 100 + BLOCK_SIZE/2 + ROAD_WIDTH/2; x < WORLD_SIZE; x += BLOCK_SIZE + ROAD_WIDTH) {
+    ctx.beginPath();
+    ctx.moveTo(x - BLOCK_SIZE/2, 0);
+    ctx.lineTo(x - BLOCK_SIZE/2, WORLD_SIZE);
+    ctx.stroke();
+  }
+  for (let y = 100 + BLOCK_SIZE/2 + ROAD_WIDTH/2; y < WORLD_SIZE; y += BLOCK_SIZE + ROAD_WIDTH) {
+    ctx.beginPath();
+    ctx.moveTo(0, y - BLOCK_SIZE/2);
+    ctx.lineTo(WORLD_SIZE, y - BLOCK_SIZE/2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // 2. Draw Decals (Blood / Tire burns)
+  for (let d of decals) {
+    ctx.fillStyle = d.color;
+    ctx.beginPath();
+    ctx.arc(d.x, d.y, d.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 3. Draw Buildings
+  for (let b of buildings) {
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(b.x + 12, b.y + 12, b.w, b.h);
+
+    // Walls
+    ctx.fillStyle = b.color;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+
+    // Roof
+    ctx.fillStyle = b.roof;
+    ctx.fillRect(b.x + 8, b.y + 8, b.w - 16, b.h - 16);
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(b.x + 8, b.y + 8, b.w - 16, b.h - 16);
+  }
+
+  // 4. Draw Vehicles
+  for (let v of vehicles) v.draw();
+
+  // 5. Draw Pedestrians
+  for (let p of pedestrians) p.draw();
+
+  // 6. Draw Player (if not in car)
+  if (!player.inCar) {
+    ctx.save();
+    ctx.translate(player.x, player.y);
+    ctx.rotate(player.angle);
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.beginPath();
+    ctx.ellipse(3, 4, 12, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hands holding gun
+    ctx.fillStyle = '#f1c27d';
+    ctx.fillRect(8, 4, 12, 5); // Right hand + Gun
+    ctx.fillStyle = '#111';
+    ctx.fillRect(16, 6, 8, 3); // Pistol
+
+    // Shoulders & Body
+    ctx.fillStyle = '#ffffff'; // White T-shirt
+    ctx.fillRect(-8, -10, 16, 20);
+
+    // Head
+    ctx.fillStyle = '#f1c27d';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Hair / Cap
+    ctx.fillStyle = '#331a00';
+    ctx.beginPath();
+    ctx.arc(-2, 0, 8, -Math.PI/2, Math.PI/2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // 7. Draw Bullets
+  ctx.fillStyle = '#ffff00';
+  for (let b of bullets) {
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 8. Draw Particles
+  for (let pt of particles) {
+    ctx.fillStyle = pt.color;
+    ctx.globalAlpha = Math.max(0, pt.alpha);
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, pt.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  ctx.restore();
+
+  // 9. Draw Minimap / Radar
+  drawMinimap();
+}
+
+function drawMinimap() {
+  const size = 120;
+  const padding = 20;
+  const mmX = padding;
+  const mmY = H - size - padding;
+  const scale = size / WORLD_SIZE;
+
+  // Radar Disc Background
+  ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.7)';
+  ctx.beginPath();
+  ctx.arc(mmX + size/2, mmY + size/2, size/2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.clip();
+
+  // Radar Buildings
+  ctx.fillStyle = '#555';
+  for (let b of buildings) {
+    ctx.fillRect(mmX + b.x * scale, mmY + b.y * scale, b.w * scale, b.h * scale);
+  }
+
+  // Radar Cars & Cops
+  for (let v of vehicles) {
+    ctx.fillStyle = v.isPolice ? '#ff2222' : '#f1c40f';
+    ctx.fillRect(mmX + v.x * scale - 1.5, mmY + v.y * scale - 1.5, 3, 3);
+  }
+
+  // Radar Player Blip
+  ctx.fillStyle = '#00ffcc';
+  ctx.beginPath();
+  ctx.arc(mmX + player.x * scale, mmY + player.y * scale, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// --- INIT GAME LOOP ---
+initWorldEntities();
+updateHUD();
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
