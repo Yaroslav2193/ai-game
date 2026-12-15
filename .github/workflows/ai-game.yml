@@ -58,7 +58,7 @@ jobs:
               + (f"\nТекущий код:\n{current}" if current else "")
           )
 
-          res = ai.models.generate_content(model="gemini-2.5-pro", contents=prompt)
+          res = ai.models.generate_content(model="gemini-3.8-flash", contents=prompt)
           code = res.text.strip()
           if code.startswith("```html"): code = code[7:]
           if code.startswith("```"): code = code[3:]
